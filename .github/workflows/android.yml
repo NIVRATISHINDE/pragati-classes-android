@@ -7,30 +7,53 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
+      # Checkout source code
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
+      # Setup Java 17
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
+      # Setup Android SDK
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
 
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Android SDK Manager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      # Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      # Create Android Project
       - name: Create Android Project
         run: |
+
           mkdir -p app/src/main/java/in/pragaticlasses/app
           mkdir -p app/src/main/res/values
 
@@ -42,6 +65,7 @@ jobs:
                   gradlePluginPortal()
               }
           }
+
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -49,6 +73,7 @@ jobs:
                   mavenCentral()
               }
           }
+
           rootProject.name = "PragatiClasses"
           include(":app")
           EOF
@@ -84,22 +109,26 @@ jobs:
                   create("admin") {
                       dimension = "portal"
                       applicationIdSuffix = ".admin"
+
                       buildConfigField(
                           "String",
                           "WEB_URL",
                           "\"https://admin.pragaticlasses.in/\""
                       )
+
                       resValue("string", "app_name", "Pragati Admin")
                   }
 
                   create("student") {
                       dimension = "portal"
                       applicationIdSuffix = ".student"
+
                       buildConfigField(
                           "String",
                           "WEB_URL",
                           "\"https://student.pragaticlasses.in/\""
                       )
+
                       resValue("string", "app_name", "Pragati Student")
                   }
               }
@@ -121,19 +150,24 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
               <uses-permission android:name="android.permission.INTERNET" />
+
               <application
                   android:allowBackup="true"
                   android:label="@string/app_name"
                   android:theme="@style/AppTheme"
                   android:usesCleartextTraffic="false">
+
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
+
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
+
                   </activity>
               </application>
           </manifest>
@@ -157,7 +191,6 @@ jobs:
           import android.webkit.WebViewClient
           import android.webkit.WebChromeClient
           import android.webkit.WebSettings
-          import android.webkit.WebResourceRequest
 
           class MainActivity : Activity() {
 
@@ -172,6 +205,7 @@ jobs:
                   webView.settings.javaScriptEnabled = true
                   webView.settings.domStorageEnabled = true
                   webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
+
                   webView.webViewClient = WebViewClient()
                   webView.webChromeClient = WebChromeClient()
 
@@ -203,11 +237,13 @@ jobs:
           }
           EOF
 
+      # Build Admin and Student APK / AAB
       - name: Build APK and AAB
         run: |
           gradle assembleAdminDebug assembleStudentDebug
           gradle bundleAdminDebug bundleStudentDebug
 
+      # Upload APK and AAB
       - name: Upload APK and AAB
         uses: actions/upload-artifact@v4
         with:
@@ -216,3 +252,4 @@ jobs:
             app/build/outputs/apk/**/*.apk
             app/build/outputs/bundle/**/*.aab
           if-no-files-found: error
+          retention-days: 14
